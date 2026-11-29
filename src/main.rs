@@ -23,19 +23,18 @@
 //
 //
 
+use clap::Parser;
+use futures_lite::StreamExt;
+use serde::Deserialize;
 use std::collections::HashMap;
-use std::time::Duration;
-use std::thread;
 use std::path::PathBuf;
 use std::process::Command;
-use zbus::Result;
-use zbus::blocking::Connection;
-use zbus::proxy;
-use zbus::zvariant::OwnedValue;
-use serde::Deserialize;
+use std::thread;
+use std::time::Duration;
 use toml::Value;
-use clap::Parser;
-
+use zbus::proxy;
+use zbus::proxy::CacheProperties;
+use zbus::{Connection, OwnedVariant, Proxy, Result};
 
 // arg parsing
 #[derive(Parser)]
@@ -68,33 +67,6 @@ trait SensorProxy {
     fn accelerometer_orientation(&self) -> zbus::Result<String>;
 }
 
-
-struct MySensorProxy<'a> {
-    proxy: SensorProxyProxyBlocking<'a>,
-}
-
-impl<'a> MySensorProxy<'a> {
-    fn new(connection: &'a Connection) -> zbus::Result<Self> {
-        let proxy = SensorProxyProxyBlocking::new(connection)?;
-        proxy.claim_accelerometer()?;
-        Ok(Self { proxy })
-    }
-
-    fn proxy(&self) -> &SensorProxyProxyBlocking<'a> {
-        &self.proxy
-    }
-}
-
-// Implementatio Drop for release resources
-impl<'a> Drop for MySensorProxy<'a> {
-    fn drop(&mut self) {
-        if let Err(e) = self.proxy.release_accelerometer() {
-            eprintln!("Unable release_accelerometer: {e}");
-        }
-    }
-}
-
-
 // Defaul config
 const DEFAULT_CONFIG_TOML: &str = r#"
 # default debounce
@@ -108,7 +80,6 @@ bottomup = "msg='bottomup orientation'; printf '%s\n' \"$msg\" | systemd-cat -t 
 undefined = "msg='undefined orientation'; printf '%s\n' \"$msg\" | systemd-cat -t iio-rotation 2>/dev/null || logger -t iio-rotation -p user.notice -- \"$msg\""
 "#;
 
-
 #[derive(Debug, Deserialize)]
 struct Config {
     debounce: u64,
@@ -117,13 +88,12 @@ struct Config {
 
 #[derive(Deserialize, Debug)]
 struct Orientation {
-    normal:    String,
+    normal: String,
     undefined: String,
-    leftup:    String,
-    rightup:   String,
-    bottomup:  String,
+    leftup: String,
+    rightup: String,
+    bottomup: String,
 }
-
 
 fn merge_with_fallback(base: &mut Value, override_v: &Value, path: &str) {
     use toml::Value::*;
@@ -141,7 +111,9 @@ fn merge_with_fallback(base: &mut Value, override_v: &Value, path: &str) {
                     Some(base_val) => {
                         if matches!(base_val, Table(_)) && matches!(override_val, Table(_)) {
                             merge_with_fallback(base_val, override_val, &new_path);
-                        } else if std::mem::discriminant(base_val) == std::mem::discriminant(override_val) {
+                        } else if std::mem::discriminant(base_val)
+                            == std::mem::discriminant(override_val)
+                        {
                             *base_val = override_val.clone();
                         } else {
                             eprintln!(
@@ -180,8 +152,7 @@ fn load_config(configpath: PathBuf) -> Config {
     let mut config_path = dirs::home_dir().expect("Unable find home directory");
     config_path.push(configpath);
 
-    let mut base: toml::Value = toml::from_str(DEFAULT_CONFIG_TOML)
-        .expect("Error default TOML");
+    let mut base: toml::Value = toml::from_str(DEFAULT_CONFIG_TOML).expect("Error default TOML");
 
     if config_path.exists() {
         if let Ok(content) = std::fs::read_to_string(&config_path) {
@@ -214,74 +185,83 @@ fn normalize(s: &str) -> String {
 }
 
 fn doit(mezi: &String, config: &Config) {
-        let command = match mezi.as_str() {
-            "normal"    => config.orientation.normal.clone(),
-            "bottomup"  => config.orientation.bottomup.clone(),
-            "leftup"    => config.orientation.leftup.clone(),
-            "rightup"   => config.orientation.rightup.clone(),
-            _           => config.orientation.undefined.clone(),
-        };
-        let _output = Command::new("sh")
-                        .arg("-c")
-                        .arg(command)
-                        .spawn()
-                        .expect("failed to execute process");
-    }
-
+    let command = match mezi.as_str() {
+        "normal" => config.orientation.normal.clone(),
+        "bottomup" => config.orientation.bottomup.clone(),
+        "leftup" => config.orientation.leftup.clone(),
+        "rightup" => config.orientation.rightup.clone(),
+        _ => config.orientation.undefined.clone(),
+    };
+    let _output = Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .spawn()
+        .expect("failed to execute process");
+}
 
 // *****************   main   *****************
 
 fn main() -> Result<()> {
-    let cli =Cli::parse();
-    
-    let configpath = cli.config.unwrap_or(".config/iio-rotation/config.toml".into());
-    let mut config: Config = load_config(configpath);
+    let cli = Cli::parse();
+    let configpath = cli
+        .config
+        .unwrap_or(".config/iio-rotation/config.toml".into());
+    let mut config = load_config(configpath);
 
-    if cli.event.is_some(){
-        let event = cli.event.unwrap();
-        let _command  = doit(&event, &config);
-        Ok(())
-    } else {
-        
-        if cli.debounce.is_some(){
-            config.debounce = cli.debounce.unwrap_or(300);
+    if let Some(event) = cli.event {
+        doit(&event, &config);
+        return Ok(());
+    }
+
+    if let Some(debounce) = cli.debounce {
+        config.debounce = debounce;
+    }
+
+    zbus::block_on(async {
+        let connection = Connection::system().await?;
+        let proxy = SensorProxyProxy::builder(&connection)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await?;
+        proxy.claim_accelerometer().await?;
+
+        let result = monitor_orientation(&proxy, &config).await;
+        if let Err(error) = proxy.release_accelerometer().await {
+            eprintln!("Unable release_accelerometer: {error}");
         }
+        result
+    })
+}
 
-    let connection = Connection::system()?;
-    let accel = MySensorProxy::new(&connection)?;
-    let proxy = accel.proxy();
-
-
-    proxy.claim_accelerometer()?;
-
-    let mut last = proxy.accelerometer_orientation()?;
-
-    let props = zbus::blocking::Proxy::new(
-        &connection,
-        "net.hadess.SensorProxy",
-        "/net/hadess/SensorProxy",
+async fn monitor_orientation(proxy: &SensorProxyProxy<'_>, config: &Config) -> Result<()> {
+    let sensor = proxy.inner();
+    let props = Proxy::new(
+        sensor.connection(),
+        sensor.destination().clone(),
+        sensor.path().clone(),
         "org.freedesktop.DBus.Properties",
-    )?;
+    )
+    .await?;
 
-    let mut stream = props.receive_signal("PropertiesChanged")?;
+    let mut stream = props
+        .receive_signal_with_args("PropertiesChanged", &[(0, sensor.interface().as_str())])
+        .await?;
+    let mut last = proxy.accelerometer_orientation().await?;
 
-    loop {
-        let msg = stream.next().unwrap(); // blokuje, dokud něco nepřijde
+    while let Some(msg) = stream.next().await {
+        let (_, changed, _): (String, HashMap<String, OwnedVariant>, Vec<String>) =
+            msg.body().deserialize()?;
 
-        let (_iface, changed, _invalidated):
-            (String, HashMap<String, OwnedValue>, Vec<String>) = msg.body().deserialize()?;
+        if changed.contains_key("AccelerometerOrientation") {
+            thread::sleep(Duration::from_millis(config.debounce));
 
-
-        if let Some(_val) = changed.get("AccelerometerOrientation") {
-                thread::sleep(Duration::from_millis(config.debounce));
-
-                let current = proxy.accelerometer_orientation()?;
-                if current != last {
-                    let mezi = normalize(&current.as_str());
-                    let _command  = doit(&mezi, &config);
-                    last = current;
-                }
+            let current = proxy.accelerometer_orientation().await?;
+            if current != last {
+                doit(&normalize(&current), config);
+                last = current;
+            }
         }
     }
-}
+
+    Ok(())
 }
