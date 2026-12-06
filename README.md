@@ -23,13 +23,6 @@ Possible orientation values:
 * `bottom-up`
 * `undefined`
 
-Internally, these values are **normalized** (lowercase, hyphens removed) to:
-
-* `normal`
-* `leftup`
-* `rightup`
-* `bottomup`
-* `undefined`
 
 Based on the resulting value, the corresponding command from the configuration file is executed.
 
@@ -60,21 +53,14 @@ The program includes a built-in **default configuration**, but a custom config f
 Basic configuration structure:
 
 ```toml
-debounce = 300
 
 [orientation]
 normal    = "command"
-leftup    = "command"
-rightup   = "command"
-bottomup  = "command"
+left-up    = "command"
+right-up   = "command"
+bottom-up  = "command"
 undefined = "command"
 ```
-
-### `debounce`
-
-Time in milliseconds.
-
-Used to suppress rapid oscillations of the sensor — the script is executed only after the delay has elapsed and only if the orientation actually changed.
 
 ---
 
@@ -83,13 +69,11 @@ Used to suppress rapid oscillations of the sensor — the script is executed onl
 ### Hyprland (`hyprland.toml`)
 
 ```toml
-debounce = 300
-
 [orientation]
 normal = "hyprctl keyword --batch \"keyword monitor eDP-1,transform,0; keyword input:touchdevice:transform 0;\""
-leftup = "hyprctl keyword --batch \"keyword monitor eDP-1,transform,1; keyword input:touchdevice:transform 1;\""
-rightup = "hyprctl keyword --batch \"keyword monitor eDP-1,transform,3; keyword input:touchdevice:transform 3;\""
-bottomup = "hyprctl keyword --batch \"keyword monitor eDP-1,transform,2; keyword input:touchdevice:transform 2;\""
+left-up = "hyprctl keyword --batch \"keyword monitor eDP-1,transform,1; keyword input:touchdevice:transform 1;\""
+right-up = "hyprctl keyword --batch \"keyword monitor eDP-1,transform,3; keyword input:touchdevice:transform 3;\""
+bottom-up = "hyprctl keyword --batch \"keyword monitor eDP-1,transform,2; keyword input:touchdevice:transform 2;\""
 undefined = "notify-send -t 1000 'iio-rotation' 'Some undefined event (orientation unknown)'"
 ```
 
@@ -98,13 +82,11 @@ undefined = "notify-send -t 1000 'iio-rotation' 'Some undefined event (orientati
 ### Niri (`niri.toml`)
 
 ```toml
-debounce = 300
-
 [orientation]
 normal   = "niri msg output eDP-1 transform normal"
-leftup   = "niri msg output eDP-1 transform 90"
-rightup  = "niri msg output eDP-1 transform 270"
-bottomup = "niri msg output eDP-1 transform 180"
+left-up   = "niri msg output eDP-1 transform 90"
+right-up  = "niri msg output eDP-1 transform 270"
+bottom-up = "niri msg output eDP-1 transform 180"
 undefined = "notify-send -t 1000 'iio-rotation' 'Some undefined event (orientation unknown)'"
 ```
 
@@ -113,13 +95,11 @@ undefined = "notify-send -t 1000 'iio-rotation' 'Some undefined event (orientati
 ### wlroots / wlr-randr (`wlroots.toml`)
 
 ```toml
-debounce = 300
-
 [orientation]
 normal   = "wlr-randr --output eDP-1 --transform normal"
-leftup   = "wlr-randr --output eDP-1 --transform 90"
-rightup  = "wlr-randr --output eDP-1 --transform 270"
-bottomup = "wlr-randr --output eDP-1 --transform 180"
+left-up   = "wlr-randr --output eDP-1 --transform 90"
+right-up  = "wlr-randr --output eDP-1 --transform 270"
+bottom-up = "wlr-randr --output eDP-1 --transform 180"
 undefined = "notify-send -t 1000 'iio-rotation' 'Some undefined event (orientation unknown)'"
 ```
 
@@ -128,13 +108,11 @@ undefined = "notify-send -t 1000 'iio-rotation' 'Some undefined event (orientati
 ### X11 (`x11.toml`)
 
 ```toml
-debounce = 300
-
 [orientation]
 normal = "xrandr --output eDP-1 --rotate normal; xinput set-prop \"Wacom Pen and multitouch sensor Finger touch\" --type=float \"Coordinate Transformation Matrix\" 1 0 0 0 1 0 0 0 1"
-rightup = "xrandr --output eDP-1 --rotate right; xinput set-prop \"Wacom Pen and multitouch sensor Finger touch\" --type=float \"Coordinate Transformation Matrix\" 0 1 0 -1 0 1 0 0 1"
-leftup = "xrandr --output eDP-1 --rotate left; xinput set-prop \"Wacom Pen and multitouch sensor Finger touch\" --type=float \"Coordinate Transformation Matrix\" 0 -1 1 1 0 0 0 0 1"
-bottomup = "xrandr --output eDP-1 --rotate inverted; xinput set-prop \"Wacom Pen and multitouch sensor Finger touch\" --type=float \"Coordinate Transformation Matrix\" -1 0 1 0 -1 1 0 0 1"
+right-up = "xrandr --output eDP-1 --rotate right; xinput set-prop \"Wacom Pen and multitouch sensor Finger touch\" --type=float \"Coordinate Transformation Matrix\" 0 1 0 -1 0 1 0 0 1"
+left-up = "xrandr --output eDP-1 --rotate left; xinput set-prop \"Wacom Pen and multitouch sensor Finger touch\" --type=float \"Coordinate Transformation Matrix\" 0 -1 1 1 0 0 0 0 1"
+bottom-up = "xrandr --output eDP-1 --rotate inverted; xinput set-prop \"Wacom Pen and multitouch sensor Finger touch\" --type=float \"Coordinate Transformation Matrix\" -1 0 1 0 -1 1 0 0 1"
 undefined = "notify-send -t 1000 'iio-rotation' 'Some undefined event (orientation unknown)'"
 ```
 
@@ -262,18 +240,6 @@ The program blocks while waiting for events and does not consume CPU time unnece
 
 ---
 
-### Overriding debounce time
-
-The debounce time defined in the configuration file can be overridden from the command line:
-
-```bash
-iio-rotation -d 500
-```
-
-The value is in milliseconds.
-
----
-
 ### Test mode
 
 Test mode allows manual testing of configuration files and scripts without using D-Bus.
@@ -282,9 +248,9 @@ Example:
 
 ```bash
 iio-rotation -c hyprland.toml -e normal
-iio-rotation -c hyprland.toml -e leftup
-iio-rotation -c hyprland.toml -e rightup
-iio-rotation -c hyprland.toml -e bottomup
+iio-rotation -c hyprland.toml -e left-up
+iio-rotation -c hyprland.toml -e right-up
+iio-rotation -c hyprland.toml -e bottom-up
 ```
 
 In test mode:
